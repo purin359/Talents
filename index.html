@@ -791,7 +791,7 @@ let newFilterOnly = false;
 let versionSortMode = false;
 let superVersionSortMode = false;
 
-fetch("talents.json")
+fetch("talents.json", { cache: "no-store" })
   .then(res => res.json())
   .then(data => {
   characters = data;
