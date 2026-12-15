@@ -693,7 +693,7 @@ select {
 
 <div class="top-header">
 
-  <h1>本能一覧　Ver.15.4.0対応</h1>
+  <h1>本能一覧　Ver.16.1.0対応</h1>
 
   <div class="account-area">
     <select id="accountSelect" onchange="changeAccount()"></select>
@@ -791,14 +791,18 @@ let newFilterOnly = false;
 let versionSortMode = false;
 let superVersionSortMode = false;
 
-fetch("talents.json")
+fetch("talents.json", { cache: "no-store" })
   .then(res => res.json())
   .then(data => {
-  characters = data;
-  setupRarityFilter();
+    characters = data;
 
-  renderList();
-})
+    // 保存データをID基準へ自動移行
+    migrateTalentSaveKeys();
+
+    setupRarityFilter();
+
+    renderList();
+  })
   .catch(err => {
     document.getElementById("list").innerHTML =
       "<p class='empty'>talents.json を読み込めませんでした。</p>";
@@ -1002,10 +1006,20 @@ const statusFilter = document.getElementById("statusFilter").value;
       ${
         char["超本能追加Ver"]
           ? `
-            <div class="version-badge super-ver">
-              超本能追加Ver:${escapeHtml(char["超本能追加Ver"])}
-            </div>
-          `
+              <div class="version-badge super-ver">
+                超本能追加Ver:${escapeHtml(char["超本能追加Ver"])}
+              </div>
+            `
+          : ""
+      }
+      
+      ${
+        char["超本能+追加Ver(後半3つ)"]
+          ? `
+              <div class="version-badge super-ver">
+                超本能+追加Ver(後半3つ):${escapeHtml(char["超本能+追加Ver(後半3つ)"])}
+              </div>
+            `
           : ""
       }
 
@@ -1122,6 +1136,7 @@ const statusFilter = document.getElementById("statusFilter").value;
 
   function sumNpText(npText) {
   return String(npText ?? "")
+    .replace(/，/g, ",")
     .split(",")
     .map(v => Number(v.trim()))
     .filter(v => !isNaN(v))
@@ -1136,7 +1151,15 @@ const statusFilter = document.getElementById("statusFilter").value;
 }
 
 // レアリティ別・合計NP別のレベル消費NP表
-function getLevelNpList(rarity, totalNp) {
+function getLevelNpList(rarity, totalNp, title = "本能") {
+  rarity = String(rarity ?? "").trim();
+  totalNp = Number(totalNp);
+
+  // 超本能だけの特殊パターン
+  if (title === "超本能" && totalNp === 100) {
+    return [20,20,20,20,20];
+  }
+
   const table = {
     "EX": {
       125: [10,10,10,10,10,15,15,15,15,15],
@@ -1152,7 +1175,8 @@ function getLevelNpList(rarity, totalNp) {
     },
     "激レア": {
       125: [10,10,10,10,10,15,15,15,15,15],
-      165: [50,10,10,10,10,15,15,15,15,15]
+      165: [50,10,10,10,10,15,15,15,15,15],
+      215: [75,10,10,10,10,20,20,20,20,20]
     },
     "超激レア": {
       175: [15,15,15,15,15,20,20,20,20,20],
@@ -1165,23 +1189,30 @@ function getLevelNpList(rarity, totalNp) {
 
   return table[rarity]?.[totalNp] || null;
 }
-
+  
 function getTalentTotalNp(talent) {
   return sumNpText(talent["消費NP"]);
 }
 
-function getTalentMaxLevel(char, talent) {
+function getTalentMaxLevel(char, talent, title = "本能") {
   const totalNp = getTalentTotalNp(talent);
-  const levelList = getLevelNpList(char["レアリティ"], totalNp);
+  const levelList = getLevelNpList(
+    char["レアリティ"],
+    totalNp,
+    title
+  );
 
   return levelList ? levelList.length : 0;
 }
 
-function getUsedNpByLevel(char, talent, level) {
+function getUsedNpByLevel(char, talent, level, title = "本能") {
   const totalNp = getTalentTotalNp(talent);
-  const levelList = getLevelNpList(char["レアリティ"], totalNp);
+  const levelList = getLevelNpList(
+    char["レアリティ"],
+    totalNp,
+    title
+  );
 
-  // レベルなし本能
   if (!levelList) {
     return level > 0 ? totalNp : 0;
   }
@@ -1235,7 +1266,7 @@ function getUsedNpByLevel(char, talent, level) {
 
       const totalTalentNp = getTalentTotalNp(talent);
       const savedLevel = Number(unlocked[key] || 0);
-      const usedNp = getUsedNpByLevel(char, talent, savedLevel);
+    　const usedNp = getUsedNpByLevel(char, talent, savedLevel, title);
 
       const remaining = totalTalentNp - usedNp;
 
@@ -1268,7 +1299,7 @@ function getUsedNpByLevel(char, talent, level) {
         const key = makeTalentKey(char, title, index);
         const level = Number(unlocked[key] || 0);
 
-        total += getUsedNpByLevel(char, t, level);
+        total += getUsedNpByLevel(char, t, level, title);
       });
     });
   });
@@ -1296,7 +1327,7 @@ function getUsedNpByLevel(char, talent, level) {
 
         const savedLevel = Number(unlocked[key] || 0);
         const totalTalentNp = getTalentTotalNp(talent);
-        const usedNp = getUsedNpByLevel(char, talent, savedLevel);
+        const usedNp = getUsedNpByLevel(char, talent, savedLevel, title);
         const remainNp = totalTalentNp - usedNp;
 
         if (remainNp <= 0) return;
@@ -1491,10 +1522,10 @@ function makeTalentHtml(title, talents, isSuper = false, talentSearch = "", char
     const isMax = char ? isTalentMax(char, t, savedLevel) : false;
     const talentStarOn = !!starTalents[key];
 
-    const maxLevel = char ? getTalentMaxLevel(char, t) : 0;
+    const maxLevel = char ? getTalentMaxLevel(char, t, title) : 0;
     const totalNp = getTalentTotalNp(t);
-    const usedNp = char ? getUsedNpByLevel(char, t, savedLevel) : 0;
-
+    const usedNp = char ? getUsedNpByLevel(char, t, savedLevel, title) : 0;
+    
     let controlHtml = "";
 
     if (maxLevel > 0) {
@@ -1619,6 +1650,7 @@ function makeLevelOptions(maxLevel, savedLevel) {
   const replacements = [
     ["基本攻撃力アップ", "基礎攻撃"],
     ["基本体力アップ", "基礎体力"],
+    ["基本体力アップ＋", "基礎体力＋"],
     ["移動速度アップ", "移速アップ"],
 
     ["動きを止める", "停止"],
@@ -1627,6 +1659,7 @@ function makeLevelOptions(maxLevel, savedLevel) {
     ["古代の呪い", "呪い"],
 
     ["攻撃力アップ", "攻撃力上昇"],
+    ["渾身の一撃", "渾身"],
 
     ["バリアブレイカー", "バリブレ"],
     ["シールドブレイカー", "シルブレ"],
@@ -1870,7 +1903,188 @@ function saveUnlockedTalents(data) {
 }
 
 function makeTalentKey(char, title, index) {
-  return `${char["ID"]}_${char["キャラ名"]}_${title}_${index}`;
+  return `${char["ID"]}_${title}_${index}`;
+}
+
+// 旧保存キーからID基準の保存キーへ移行
+function migrateTalentSaveKeys() {
+
+  const migrationKey =
+    "nyanko_talent_id_migration_v1";
+
+  // 移行済みなら何もしない
+  if (localStorage.getItem(migrationKey) === "done") {
+    return;
+  }
+
+  // IDの重複チェック
+  const ids = characters.map(c => String(c["ID"]));
+
+  if (new Set(ids).size !== ids.length) {
+    throw new Error("キャラIDが重複しています");
+  }
+
+  const accounts = loadAccounts();
+
+  accounts.forEach(account => {
+
+    const storageKeys = [
+      {
+        key: `nyanko_talent_unlocked_${account.id}`,
+        type: "level"
+      },
+      {
+        key: `nyanko_talent_star_candidates_${account.id}`,
+        type: "characterStar"
+      },
+      {
+        key: `nyanko_talent_star_talents_${account.id}`,
+        type: "talentStar"
+      }
+    ];
+
+    storageKeys.forEach(({ key, type }) => {
+
+      const raw = localStorage.getItem(key);
+
+      if (!raw) return;
+
+      const oldData = JSON.parse(raw);
+      const newData = {};
+
+      // 移行前のデータをバックアップ
+      const backupKey = `${key}_backup_before_id`;
+
+      if (localStorage.getItem(backupKey) === null) {
+        localStorage.setItem(backupKey, raw);
+      }
+
+      Object.entries(oldData).forEach(([oldKey, value]) => {
+
+        let newKey = oldKey;
+
+        if (type === "characterStar") {
+
+          // ID_キャラ名 → ID
+          const match = oldKey.match(/^(\d+)_.+$/);
+
+          if (match) {
+            newKey = match[1];
+          }
+
+        } else {
+
+          // ID_キャラ名_本能種別_番号
+          // → ID_本能種別_番号
+          const match = oldKey.match(
+            /^(\d+)_.+_(本能|超本能)_(\d+)$/
+          );
+
+          if (match) {
+            newKey = `${match[1]}_${match[2]}_${match[3]}`;
+          }
+
+        }
+
+        if (type === "level") {
+
+          // 重複時は高い方のレベルを採用
+          const level = Number(value);
+
+          if (Number.isFinite(level) && level > 0) {
+            newData[newKey] = Math.max(
+              Number(newData[newKey] || 0),
+              level
+            );
+          }
+
+        } else {
+
+          // ★はどちらかに付いていれば引き継ぐ
+          if (value) {
+            newData[newKey] = true;
+          }
+
+        }
+
+      });
+
+      localStorage.setItem(
+        key,
+        JSON.stringify(newData)
+      );
+
+    });
+
+    // MAX済み本能の★を整理
+    const unlockedKey =
+      `nyanko_talent_unlocked_${account.id}`;
+
+    const starTalentKey =
+      `nyanko_talent_star_talents_${account.id}`;
+
+    const starCharacterKey =
+      `nyanko_talent_star_candidates_${account.id}`;
+
+    const unlocked = JSON.parse(
+      localStorage.getItem(unlockedKey) || "{}"
+    );
+
+    const starTalents = JSON.parse(
+      localStorage.getItem(starTalentKey) || "{}"
+    );
+
+    const starCharacters = JSON.parse(
+      localStorage.getItem(starCharacterKey) || "{}"
+    );
+
+    characters.forEach(char => {
+
+      let hasTalentStar = false;
+
+      ["本能", "超本能"].forEach(title => {
+
+        (char[title] || []).forEach((talent, index) => {
+
+          const key = makeTalentKey(char, title, index);
+
+          const level = Number(unlocked[key] || 0);
+
+          if (isTalentMax(char, talent, level, title)) {
+            delete starTalents[key];
+          }
+
+          if (starTalents[key]) {
+            hasTalentStar = true;
+          }
+
+        });
+
+      });
+
+      if (hasTalentStar) {
+        starCharacters[makeCharacterStarKey(char)] = true;
+      }
+
+    });
+
+    localStorage.setItem(
+      starTalentKey,
+      JSON.stringify(starTalents)
+    );
+
+    localStorage.setItem(
+      starCharacterKey,
+      JSON.stringify(starCharacters)
+    );
+
+  });
+
+  // 全アカウントの移行完了
+  localStorage.setItem(migrationKey, "done");
+
+  console.log("本能保存データのID移行が完了しました");
+
 }
 
 function setTalentLevel(key, level, element = null) {
@@ -1936,8 +2150,8 @@ if (targetBox) {
 
       if (char && talent) {
         const totalNp = getTalentTotalNp(talent);
-        const trueMaxLevel = getTalentMaxLevel(char, talent);
-        const usedNp = getUsedNpByLevel(char, talent, level);
+        const trueMaxLevel = getTalentMaxLevel(char, talent, title);
+        const usedNp = getUsedNpByLevel(char, talent, level, title);
 
         if (trueMaxLevel > 0 && level > 0 && level < trueMaxLevel) {
           npText.textContent = `${usedNp}/${totalNp}NP`;
@@ -2005,7 +2219,7 @@ function saveStarCharacters(data) {
 }
 
 function makeCharacterStarKey(char) {
-  return `${char["ID"]}_${char["キャラ名"]}`;
+  return String(char["ID"]);
 }
 
 function isCharacterStarred(char) {
@@ -2034,7 +2248,7 @@ function toggleCharacterStar(characterId) {
         const key = makeTalentKey(char, title, index);
         const level = Number(unlocked[key] || 0);
 
-        if (!isTalentMax(char, talent, level)) {
+        if (!isTalentMax(char, talent, level, title)) {
           starTalents[key] = true;
         }
       });
@@ -2141,7 +2355,7 @@ superVersionButton.style.display =
 
       const key = makeTalentKey(char, title, index);
 
-      const maxLevel = getTalentMaxLevel(char, talent);
+      const maxLevel = getTalentMaxLevel(char, talent, title);
 
       // レベルあり → MAX
       if (maxLevel > 0) {
@@ -2238,7 +2452,7 @@ superVersionButton.style.display =
 
     const savedLevel = Number(unlocked[key] || 0);
 
-    const maxLevel = getTalentMaxLevel(char, talent);
+    const maxLevel = getTalentMaxLevel(char, talent, title);
 
     // レベルあり
     if (maxLevel > 0) {
@@ -2285,7 +2499,7 @@ superVersionButton.style.display =
         Number(unlocked[key] || 0);
 
       const maxLevel =
-        getTalentMaxLevel(char, talent);
+        getTalentMaxLevel(char, talent, title);
 
       // レベルあり
       if (maxLevel > 0) {
@@ -2365,9 +2579,9 @@ superVersionButton.style.display =
     const level = Number(unlocked[key] || 0);
 
     const totalNp = getTalentTotalNp(talent);
-    const maxLevel = getTalentMaxLevel(char, talent);
-    const usedNp = getUsedNpByLevel(char, talent, level);
-
+    const maxLevel = getTalentMaxLevel(char, talent, title);
+    const usedNp = getUsedNpByLevel(char, talent, level, title);
+    
     const npText = box.querySelector(".talent-np");
     const select = box.querySelector(".talent-level");
     const checkbox = box.querySelector(".talent-check");
@@ -2442,8 +2656,8 @@ function saveStarTalents(data) {
   localStorage.setItem(getTalentStarSaveKey(), JSON.stringify(data));
 }
 
-  function isTalentMax(char, talent, level) {
-  const maxLevel = getTalentMaxLevel(char, talent);
+  function isTalentMax(char, talent, level, title = "本能") {
+  const maxLevel = getTalentMaxLevel(char, talent, title);
 
   if (maxLevel > 0) {
     return level >= maxLevel;
@@ -2728,7 +2942,8 @@ function saveStarTalents(data) {
   return (
     char["本能追加Ver"] === latest ||
     char["魂攻撃追加Ver"] === latest ||
-    char["超本能追加Ver"] === latest
+    char["超本能追加Ver"] === latest　||
+    char["超本能+追加Ver(後半3つ)"] === latest
   );
 }
 
