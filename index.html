@@ -794,11 +794,15 @@ let superVersionSortMode = false;
 fetch("talents.json", { cache: "no-store" })
   .then(res => res.json())
   .then(data => {
-  characters = data;
-  setupRarityFilter();
+    characters = data;
 
-  renderList();
-})
+    // 保存データをID基準へ自動移行
+    migrateTalentSaveKeys();
+
+    setupRarityFilter();
+
+    renderList();
+  })
   .catch(err => {
     document.getElementById("list").innerHTML =
       "<p class='empty'>talents.json を読み込めませんでした。</p>";
@@ -1899,7 +1903,188 @@ function saveUnlockedTalents(data) {
 }
 
 function makeTalentKey(char, title, index) {
-  return `${char["ID"]}_${char["キャラ名"]}_${title}_${index}`;
+  return `${char["ID"]}_${title}_${index}`;
+}
+
+// 旧保存キーからID基準の保存キーへ移行
+function migrateTalentSaveKeys() {
+
+  const migrationKey =
+    "nyanko_talent_id_migration_v1";
+
+  // 移行済みなら何もしない
+  if (localStorage.getItem(migrationKey) === "done") {
+    return;
+  }
+
+  // IDの重複チェック
+  const ids = characters.map(c => String(c["ID"]));
+
+  if (new Set(ids).size !== ids.length) {
+    throw new Error("キャラIDが重複しています");
+  }
+
+  const accounts = loadAccounts();
+
+  accounts.forEach(account => {
+
+    const storageKeys = [
+      {
+        key: `nyanko_talent_unlocked_${account.id}`,
+        type: "level"
+      },
+      {
+        key: `nyanko_talent_star_candidates_${account.id}`,
+        type: "characterStar"
+      },
+      {
+        key: `nyanko_talent_star_talents_${account.id}`,
+        type: "talentStar"
+      }
+    ];
+
+    storageKeys.forEach(({ key, type }) => {
+
+      const raw = localStorage.getItem(key);
+
+      if (!raw) return;
+
+      const oldData = JSON.parse(raw);
+      const newData = {};
+
+      // 移行前のデータをバックアップ
+      const backupKey = `${key}_backup_before_id`;
+
+      if (localStorage.getItem(backupKey) === null) {
+        localStorage.setItem(backupKey, raw);
+      }
+
+      Object.entries(oldData).forEach(([oldKey, value]) => {
+
+        let newKey = oldKey;
+
+        if (type === "characterStar") {
+
+          // ID_キャラ名 → ID
+          const match = oldKey.match(/^(\d+)_.+$/);
+
+          if (match) {
+            newKey = match[1];
+          }
+
+        } else {
+
+          // ID_キャラ名_本能種別_番号
+          // → ID_本能種別_番号
+          const match = oldKey.match(
+            /^(\d+)_.+_(本能|超本能)_(\d+)$/
+          );
+
+          if (match) {
+            newKey = `${match[1]}_${match[2]}_${match[3]}`;
+          }
+
+        }
+
+        if (type === "level") {
+
+          // 重複時は高い方のレベルを採用
+          const level = Number(value);
+
+          if (Number.isFinite(level) && level > 0) {
+            newData[newKey] = Math.max(
+              Number(newData[newKey] || 0),
+              level
+            );
+          }
+
+        } else {
+
+          // ★はどちらかに付いていれば引き継ぐ
+          if (value) {
+            newData[newKey] = true;
+          }
+
+        }
+
+      });
+
+      localStorage.setItem(
+        key,
+        JSON.stringify(newData)
+      );
+
+    });
+
+    // MAX済み本能の★を整理
+    const unlockedKey =
+      `nyanko_talent_unlocked_${account.id}`;
+
+    const starTalentKey =
+      `nyanko_talent_star_talents_${account.id}`;
+
+    const starCharacterKey =
+      `nyanko_talent_star_candidates_${account.id}`;
+
+    const unlocked = JSON.parse(
+      localStorage.getItem(unlockedKey) || "{}"
+    );
+
+    const starTalents = JSON.parse(
+      localStorage.getItem(starTalentKey) || "{}"
+    );
+
+    const starCharacters = JSON.parse(
+      localStorage.getItem(starCharacterKey) || "{}"
+    );
+
+    characters.forEach(char => {
+
+      let hasTalentStar = false;
+
+      ["本能", "超本能"].forEach(title => {
+
+        (char[title] || []).forEach((talent, index) => {
+
+          const key = makeTalentKey(char, title, index);
+
+          const level = Number(unlocked[key] || 0);
+
+          if (isTalentMax(char, talent, level, title)) {
+            delete starTalents[key];
+          }
+
+          if (starTalents[key]) {
+            hasTalentStar = true;
+          }
+
+        });
+
+      });
+
+      if (hasTalentStar) {
+        starCharacters[makeCharacterStarKey(char)] = true;
+      }
+
+    });
+
+    localStorage.setItem(
+      starTalentKey,
+      JSON.stringify(starTalents)
+    );
+
+    localStorage.setItem(
+      starCharacterKey,
+      JSON.stringify(starCharacters)
+    );
+
+  });
+
+  // 全アカウントの移行完了
+  localStorage.setItem(migrationKey, "done");
+
+  console.log("本能保存データのID移行が完了しました");
+
 }
 
 function setTalentLevel(key, level, element = null) {
@@ -2034,7 +2219,7 @@ function saveStarCharacters(data) {
 }
 
 function makeCharacterStarKey(char) {
-  return `${char["ID"]}_${char["キャラ名"]}`;
+  return String(char["ID"]);
 }
 
 function isCharacterStarred(char) {
